@@ -1,3 +1,4 @@
+
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,12 +15,13 @@ beforeEach(() => {
   file = join(dir, "nested", "config.json");
   env = { CLIPY_LOCAL_CONFIG: file };
 });
+
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
 function writeConfig(value: unknown) {
-  saveConfig({}, env); // creates the directory
+  saveConfig({}, env);
   writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
 }
 
@@ -37,6 +39,7 @@ describe("configPath", () => {
   it("uses XDG_CONFIG_HOME on Linux, else ~/.config", () => {
     expect(configPath({ HOME: "/home/ana", XDG_CONFIG_HOME: "/xdg" }, "linux")).toBe("/xdg/clipy-local/config.json");
     expect(configPath({ HOME: "/home/ana" }, "linux")).toBe("/home/ana/.config/clipy-local/config.json");
+
     // The XDG spec says to ignore a relative value.
     expect(configPath({ HOME: "/home/ana", XDG_CONFIG_HOME: "rel" }, "linux")).toBe("/home/ana/.config/clipy-local/config.json");
   });
@@ -86,6 +89,7 @@ describe("presets", () => {
     ["gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"],
     ["groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"],
   ];
+
   it.each(cases)("%s has its base URL and default model", (preset, baseUrl, model) => {
     expect(presetProvider(preset, "k")).toMatchObject({ baseUrl, model, apiKey: "k" });
     expect(presetProvider(preset, "k", "other/model").model).toBe("other/model");
@@ -160,6 +164,7 @@ describe("env vars override the file", () => {
       apiKey: "sk-env",
       model: "gpt-file",
     });
+
     // The same URL as the preset keeps the saved key.
     expect(loadConfig({ ...env, CLIPY_MODEL_BASE_URL: "https://api.openai.com/v1/" }).model?.apiKey).toBe("sk-file");
   });
@@ -194,18 +199,67 @@ describe("env vars override the file", () => {
 describe("transcription presets", () => {
   it("maps OpenAI and Groq to their OpenAI-compatible endpoints", () => {
     const empty = { CLIPY_LOCAL_CONFIG: join(dir, "absent.json") };
+
     expect(loadConfig({ ...empty, CLIPY_TRANSCRIBE: "openai", CLIPY_TRANSCRIBE_API_KEY: "sk" }).transcription).toEqual({
       kind: "openai-compatible",
       baseUrl: "https://api.openai.com/v1",
       apiKey: "sk",
       model: "whisper-1",
     });
+
     expect(loadConfig({ ...empty, CLIPY_TRANSCRIBE: "groq", CLIPY_TRANSCRIBE_API_KEY: "gsk" }).transcription).toEqual({
       kind: "openai-compatible",
       baseUrl: "https://api.groq.com/openai/v1",
       apiKey: "gsk",
       model: "whisper-large-v3-turbo",
     });
+  });
+
+  it("rejects an API key when the resolved transcription provider is local", () => {
+    const error = errorOf(() =>
+      loadConfig({
+        ...env,
+        CLIPY_TRANSCRIBE_API_KEY: "sk-test-secret",
+      }),
+    );
+
+    expect(error.message).toContain("CLIPY_TRANSCRIBE");
+    expect(error.message).not.toContain("sk-test-secret");
+  });
+
+  it("rejects a hosted model when the resolved transcription provider is local", () => {
+    const error = errorOf(() =>
+      loadConfig({
+        ...env,
+        CLIPY_TRANSCRIBE_MODEL: "whisper-1",
+      }),
+    );
+
+    expect(error.message).toContain("CLIPY_TRANSCRIBE");
+    expect(error.message).toContain("english-fast, multilingual");
+  });
+
+  it("rejects API keys and model settings when saved transcription is disabled", () => {
+    saveConfig({ transcription: { kind: "none" } }, env);
+
+    expect(() =>
+      loadConfig({ ...env, CLIPY_TRANSCRIBE_API_KEY: "sk-test-secret" }),
+    ).toThrow(/CLIPY_TRANSCRIBE/);
+
+    expect(() =>
+      loadConfig({ ...env, CLIPY_TRANSCRIBE_MODEL: "whisper-1" }),
+    ).toThrow(/CLIPY_TRANSCRIBE/);
+  });
+
+  it("allows explicit transcription opt-out even when other transcription variables are set", () => {
+    const result = loadConfig({
+      ...env,
+      CLIPY_TRANSCRIBE: "none",
+      CLIPY_TRANSCRIBE_API_KEY: "sk-test-secret",
+      CLIPY_TRANSCRIBE_MODEL: "whisper-1",
+    });
+
+    expect(result.transcription).toEqual({ kind: "none" });
   });
 
   it("takes a custom OpenAI-compatible server, which may need no key", () => {
